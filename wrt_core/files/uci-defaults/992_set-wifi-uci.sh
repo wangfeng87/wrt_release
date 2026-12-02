@@ -2,11 +2,22 @@
 
 board_name=$(cat /tmp/sysinfo/board_name)
 hotplug_mode=0
+new_wifi_radios=
 wifi_config_changed=0
-[ "${1:-}" = "--hotplug" ] && hotplug_mode=1
+if [ "${1:-}" = "--hotplug" ]; then
+	hotplug_mode=1
+	shift
+	new_wifi_radios="$*"
+fi
 
 wifi_radio_ready() {
 	local radio=$1
+	if [ -n "$new_wifi_radios" ]; then
+		case " $new_wifi_radios " in
+			*" radio${radio} "*) ;;
+			*) return 1 ;;
+		esac
+	fi
 	[ "$(uci -q get wireless.radio${radio}.type)" = "mac80211" ] &&
 		[ "$(uci -q get wireless.default_radio${radio}.device)" = "radio${radio}" ]
 }
@@ -23,7 +34,7 @@ configure_wifi() {
 		return 0
 	fi
 	local now_encryption=$(uci -q get wireless.default_radio${radio}.encryption)
-	if [ -n "$now_encryption" ] && [ "$now_encryption" != "none" ]; then
+	if [ -z "$new_wifi_radios" ] && [ -n "$now_encryption" ] && [ "$now_encryption" != "none" ]; then
 		local now_ssid=$(uci -q get wireless.default_radio${radio}.ssid)
 		local now_key=$(uci -q get wireless.default_radio${radio}.key)
 		local use_local_defaults=0
@@ -85,7 +96,7 @@ configure_wifi7() {
 	if [ "$bandmode" = "6g" ] && [ "$now_encryption" = "$encryption" ]; then
 		return 0
 	fi
-	if [ "$bandmode" != "6g" ] && [ -n "$now_encryption" ] && [ "$now_encryption" != "none" ]; then
+	if [ -z "$new_wifi_radios" ] && [ "$bandmode" != "6g" ] && [ -n "$now_encryption" ] && [ "$now_encryption" != "none" ]; then
 		return 0
 	fi
 	uci -q batch <<EOF
