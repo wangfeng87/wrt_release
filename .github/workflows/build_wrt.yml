@@ -70,11 +70,8 @@ jobs:
       - name: Build System Setup
         run: sudo bash wrt_core/ci/setup_ci_environment.sh
 
-      - name: Set Build Date and Timezone
-        run: |
-          sudo -E timedatectl set-timezone "Asia/Shanghai"
-          export BUILD_DATE=$(TZ=UTC-8 date +"%y.%m.%d_%H.%M.%S")
-          echo "BUILD_DATE=$BUILD_DATE" >> $GITHUB_ENV
+      - name: Set Timezone
+        run: sudo -E timedatectl set-timezone "Asia/Shanghai"
 
       - name: Pre Clone
         run: ./wrt_core/ci/pre_clone_action.sh ${{ inputs.model }}
@@ -163,8 +160,45 @@ jobs:
           echo "Firmware file count: $(ls -1 ./firmware 2>/dev/null | wc -l)"
           echo "===================================================="
 
+      - name: Prepare Firmware Uploads
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          files = sorted(
+              path for path in Path("firmware").glob("*.*")
+              if path.is_file() and not path.name.startswith(".")
+          )
+          if not files:
+              raise SystemExit("No firmware files found to upload")
+
+          # The upload action accepts one file per step when archiving is disabled.
+          steps = []
+          for path in files:
+              if not re.fullmatch(r"[A-Za-z0-9_.+-]+", path.name):
+                  raise SystemExit(f"Unexpected firmware filename: {path.name!r}")
+              steps.append({
+                  "name": f"Upload {path.name}",
+                  "uses": "actions/upload-artifact@v7.0.1",
+                  "with": {
+                      "name": path.name,
+                      "path": path.as_posix(),
+                      "archive": "false",
+                      "if-no-files-found": "error",
+                      "overwrite": "true",
+                  },
+              })
+
+          action = Path(".github/actions/upload-firmware/action.yml")
+          action.parent.mkdir(parents=True, exist_ok=True)
+          action.write_text(json.dumps({
+              "name": "Upload Firmware Files",
+              "description": "Upload each firmware file in its original format",
+              "runs": {"using": "composite", "steps": steps},
+          }, indent=2) + "\n", encoding="utf-8")
+          PY
+
       - name: Upload Firmware
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: ${{ env.BUILD_DATE }}_${{ inputs.model }}
-          path: ./firmware/*.*
+        uses: ./.github/actions/upload-firmware
